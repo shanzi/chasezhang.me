@@ -36,7 +36,13 @@ function SpeedMenu({ speed, onSpeed }) {
     </div>`;
 }
 
-export function ControlBar({ player, route, view, speed, onSpeed, onRecenter }) {
+const CAM_TITLE = {
+  follow: 'Following the car. Press for the whole route',
+  overview: 'Showing the whole route. Press to follow the car',
+  free: 'Map unlocked. Press to follow the car again',
+};
+
+export function ControlBar({ player, route, view, speed, onSpeed, cam, onCam }) {
   const last = route.samples.length - 1;
   const prevT = player.prevTurnTarget();
   const nextT = player.nextTurnTarget();
@@ -46,8 +52,8 @@ export function ControlBar({ player, route, view, speed, onSpeed, onRecenter }) 
       disabled=${!enabled} onClick=${onClick}><${Icon} name=${icon} /></button>`;
   return html`
     <footer class="controls">
-      <button type="button" class="icon-btn recenter-btn" title="Re-centre: face the direction of travel; on the map, zoom to the car (press again for the whole route)"
-        aria-label="Re-centre" onClick=${() => { player.faceFront(); onRecenter(); }}><${Icon} name="navigation" /></button>
+      <button type="button" class=${'icon-btn recenter-btn ' + cam} title=${CAM_TITLE[cam] + ' (also turns Street View to face forward)'}
+        aria-label=${CAM_TITLE[cam]} onClick=${() => { player.faceFront(); onCam(); }}><${Icon} name=${cam} /></button>
       <div class="nav" role="group" aria-label="Playback">
         ${btn('first', 'Back to start', () => player.start(), view.idx > 0)}
         ${btn('prevTurn', turnTitle(prevT, 'Previous turn', 'shift+←'), () => player.prevTurn(), !!prevT)}

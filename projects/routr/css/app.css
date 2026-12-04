@@ -159,6 +159,7 @@ button:disabled { opacity: .45; cursor: default; }
 }
 .recenter-btn { justify-self: start; }
 .recenter-btn .icon { color: var(--accent); }
+.recenter-btn.free .icon { color: var(--muted); } /* unlocked: the map isn't tracking */
 .nav { display: flex; align-items: center; gap: 4px; }
 .speed { position: relative; justify-self: end; }
 .speed-btn {

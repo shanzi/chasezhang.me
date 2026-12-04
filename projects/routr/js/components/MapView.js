@@ -59,22 +59,44 @@ const cardCover = (map, room) => {
   return cover > 0 && m.width - cover >= room ? cover : 0;
 };
 
-const fitAfterLayout = (map, pts) => {
+// Camera moves made by the app (not the user), so zoom_changed can tell them apart.
+const autoMove = (g, fn) => {
+  g.auto = (g.auto || 0) + 1;
+  const done = () => { if (g.auto > 0) g.auto--; };
+  let once = false;
+  const end = () => { if (!once) { once = true; done(); } };
+  window.google.maps.event.addListenerOnce(g.map, 'idle', end);
+  setTimeout(end, 1500); // idle doesn't fire if nothing changed
+  fn();
+};
+
+// Map centre that puts `ll` in the middle of the part of the map beside the stops card.
+const besideCard = (map, ll) => {
+  const proj = map.getProjection();
+  const dx = cardCover(map, 150) / 2;
+  if (!proj || !dx) return ll;
+  const gm = window.google.maps;
+  const p = proj.fromLatLngToPoint(new gm.LatLng(ll));
+  return proj.fromPointToLatLng(new gm.Point(p.x - dx / 2 ** map.getZoom(), p.y));
+};
+
+const fitAfterLayout = (map, pts, g) => {
   // Wait for the map to notice a container resize before fitting into it.
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const b = new window.google.maps.LatLngBounds();
     pts.forEach((p) => b.extend(p));
     const cover = cardCover(map, 400); // fit beside the card only if that still leaves a useful area
-    map.fitBounds(b, cover ? { top: 60, right: 60, bottom: 60, left: cover + 40 } : 60);
+    const fit = () => map.fitBounds(b, cover ? { top: 60, right: 60, bottom: 60, left: cover + 40 } : 60);
+    if (g) autoMove(g, fit); else fit();
   }));
 };
 
-export function MapView({ mode, stops, route, idx, car, nextTurn, onAdd, onMove, onRemove, onReorder, onDuplicate, onClear, onJump, onNotice, actions, recenter }) {
+export function MapView({ mode, stops, route, idx, car, nextTurn, onAdd, onMove, onRemove, onReorder, onDuplicate, onClear, onJump, onNotice, actions, cam, onCamFree }) {
   const el = useRef(null);
   const [searchKey, setSearchKey] = useState(0); // bumped to get a fresh, empty search box
   const g = useRef(null); // {map, info, stopMarkers, line, car, turns}
   const latest = useRef(null);
-  latest.current = { mode, route, stops, car, onAdd, onJump, onNotice };
+  latest.current = { mode, route, stops, car, cam, onAdd, onJump, onNotice, onCamFree };
 
   function showPopup(head, body, position) {
     const { map, info } = g.current;
@@ -160,6 +182,13 @@ export function MapView({ mode, stops, route, idx, car, nextTurn, onAdd, onMove,
         else onPlaceIcon(e.placeId, e.latLng);
       } else openPopup(e.latLng);
     });
+    // A drag or zoom by the user while driving unlocks the camera (it stops following).
+    const unlock = () => {
+      const L = latest.current;
+      if (L.mode === 'drive' && L.route && L.cam !== 'free') L.onCamFree();
+    };
+    map.addListener('dragstart', unlock);
+    map.addListener('zoom_changed', () => { if (!g.current.auto) unlock(); });
     const switchBox = document.createElement('div');
     render(html`<${MapTypeSwitch} map=${map} />`, switchBox);
     map.controls[gm.ControlPosition.RIGHT_TOP].push(switchBox); // the stops card is on the left
@@ -223,25 +252,21 @@ export function MapView({ mode, stops, route, idx, car, nextTurn, onAdd, onMove,
     }
   }, [route, nextTurn]);
 
-  // Fit the route whenever we enter drive mode; the map has just shrunk.
+  // Back to planning: frame the stops. (Driving is framed by the camera mode below.)
   useEffect(() => {
     g.current.info.close();
-    if (mode === 'drive' && route) fitAfterLayout(g.current.map, route.path);
-    else if (mode === 'plan' && latest.current.stops.length > 1) fitAfterLayout(g.current.map, latest.current.stops.map((s) => s.ll));
+    if (mode === 'plan' && latest.current.stops.length > 1) fitAfterLayout(g.current.map, latest.current.stops.map((s) => s.ll));
   }, [mode, route]);
 
-  // The player bar's re-centre button: odd presses zoom in on the car, even presses show the whole route.
+  // Camera while driving: 'follow' keeps the car centred up close, 'overview' shows the
+  // whole route, 'free' leaves the map where the user put it.
   useEffect(() => {
     const { map } = g.current;
     const { route: r, car: c } = latest.current;
-    if (!recenter || !r) return;
-    if (recenter % 2 && c) {
-      map.setZoom(18);
-      map.setCenter(c);
-      map.panBy(-cardCover(map, 150) / 2, 0); // centre the car in the part of the map beside the card
-    }
-    else fitAfterLayout(map, r.path);
-  }, [recenter]);
+    if (mode !== 'drive' || !r) return;
+    if (cam === 'follow' && c) autoMove(g.current, () => { map.setZoom(18); map.setCenter(besideCard(map, c)); });
+    else if (cam === 'overview') fitAfterLayout(map, r.path, g.current);
+  }, [cam, mode, route]);
 
   // Car marker shows the current Street View position.
   useEffect(() => {
@@ -255,8 +280,7 @@ export function MapView({ mode, stops, route, idx, car, nextTurn, onAdd, onMove,
     if (!g.current.car) g.current.car = new gm.Marker({ map, zIndex: 10, clickable: false });
     g.current.car.setIcon(icon);
     g.current.car.setPosition(car);
-    const b = map.getBounds();
-    if (b && !b.contains(car)) map.panTo(car);
+    if (latest.current.cam === 'follow') autoMove(g.current, () => map.panTo(besideCard(map, car)));
   }, [car]);
 
   const search = stops.length < MAX_STOPS && html`<${SearchBox} key=${searchKey} autoFocus=${searchKey > 0}
